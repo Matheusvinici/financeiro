@@ -221,7 +221,7 @@
                         <input class="form-check-input" type="radio" name="propagar" id="prop_mes" value="mes" wire:model="propagar">
                         <label class="form-check-label" for="prop_mes">Somente neste mês</label>
                     </div>
-                    <small class="text-muted d-block">Data e valor continuam por mês. Para mudar o valor em vários meses, use o botão "Valor" na lista.</small>
+                    <small class="text-muted d-block">A data continua por mês; o valor segue a opção escolhida acima (todos os meses ou somente este).</small>
                 </div>
             @endif
         </div>

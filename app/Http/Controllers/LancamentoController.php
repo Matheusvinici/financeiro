@@ -212,7 +212,8 @@ class LancamentoController extends Controller
                 if (!$propagar) {
                     continue;
                 }
-                unset($data['data'], $data['valor']);
+                // Propagar para todos inclui o valor; só a data é por mês.
+                unset($data['data']);
             }
 
             $campos = $this->campos($data, $item->qtd_parcelas, $item->parcela_atual, $item->origem_id);

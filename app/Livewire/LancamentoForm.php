@@ -303,7 +303,9 @@ class LancamentoForm extends Component
                         continue;
                     }
 
+                    // "Todos os meses" inclui o valor (a data continua por mês).
                     $item->update(array_merge($comuns, [
+                        'valor' => $valor,
                         'descricao' => $item->parcela_atual > 1
                             ? $this->descricao . " ({$item->parcela_atual}/{$item->qtd_parcelas})"
                             : $this->descricao,

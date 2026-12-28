@@ -15,7 +15,7 @@
                     <div class="alert alert-info py-2">
                         <i class="fa-solid fa-link me-1"></i>
                         Esta é uma conta {{ $lancamento->isParcela() ? 'parcelada' : 'fixa' }}: descrição, categoria, forma de pagamento e observação valem para <strong>todos os meses</strong>.
-                        Data e valor continuam por mês (use o botão "Valor" da lista para alterar de um mês em diante).
+                        A data continua por mês; o valor segue a propagação escolhida em "propagar" (todos os meses ou somente este).
                     </div>
                 @endif
 
