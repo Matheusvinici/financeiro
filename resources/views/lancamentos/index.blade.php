@@ -11,7 +11,7 @@
                     <label class="form-label small">Mês</label>
                     <select name="mes" class="form-select">
                         @foreach (range(1, 12) as $m)
-                            <option value="{{ $m }}" @selected(request('mes', now()->month) == $m)>{{ \Carbon\Carbon::create()->month($m)->translatedFormat('F') }}</option>
+                            <option value="{{ $m }}" @selected(($mes ?? now()->month) == $m)>{{ \Carbon\Carbon::create()->month($m)->translatedFormat('F') }}</option>
                         @endforeach
                     </select>
                 </div>
@@ -19,7 +19,7 @@
                     <label class="form-label small">Ano</label>
                     <select name="ano" class="form-select">
                         @foreach (range(now()->year + 5, now()->year - 7) as $y)
-                            <option value="{{ $y }}" @selected(request('ano', now()->year) == $y)>{{ $y }}</option>
+                            <option value="{{ $y }}" @selected(($ano ?? now()->year) == $y)>{{ $y }}</option>
                         @endforeach
                     </select>
                 </div>
@@ -118,17 +118,28 @@
                     $ehHoje = $chave === now()->format('Y-m-d');
                 @endphp
                 <div class="agenda-dia {{ $ehHoje ? 'hoje' : '' }}">
-                    <div class="agenda-num">{{ $dia }}</div>
+                    <div class="agenda-num d-flex justify-content-between align-items-center">
+                        <a href="{{ route('lancamentos.index', array_merge(request()->except(['visao', 'page']), ['dia' => $chave, 'visao' => 'lista'])) }}" class="text-decoration-none" title="Ver lançamentos deste dia">{{ $dia }}</a>
+                        <a href="{{ route('lancamentos.create', ['data' => $chave]) }}" class="btn btn-sm btn-outline-primary py-0 px-1" title="Novo lançamento neste dia"><i class="fa-solid fa-plus"></i></a>
+                    </div>
                     <div class="agenda-itens">
                         @foreach ($itens as $l)
                             @php $assinatura = $l->assinatura_id ? (($assinaturas ?? collect())[$l->assinatura_id] ?? null) : null; @endphp
-                            <div class="agenda-chip {{ $l->tipo === 'receita' ? 'rec' : 'des' }}" title="{{ $l->descricao }} — {{ ($assinatura?->categoria ?? $l->categoria)?->nome ?? 'Sem categoria' }} — R$ {{ number_format($l->valor, 2, ',', '.') }}">
+                            @if ($assinatura)
+                                <div class="agenda-chip {{ $l->tipo === 'receita' ? 'rec' : 'des' }}" title="{{ $assinatura->nome }} (assinatura) — R$ {{ number_format($l->valor, 2, ',', '.') }}">
+                            @else
+                                <a class="agenda-chip {{ $l->tipo === 'receita' ? 'rec' : 'des' }}" href="{{ route('lancamentos.edit', $l) }}" title="{{ $l->descricao }} — {{ $l->categoria?->nome ?? 'Sem categoria' }} — R$ {{ number_format($l->valor, 2, ',', '.') }} — clique para editar">
+                            @endif
                                 <span class="agenda-desc">{{ $assinatura ? $assinatura->nome : $l->descricao }}</span>
                                 @if ($l->isParcela())<span class="agenda-tag">{{ $l->parcela_atual }}/{{ $l->qtd_parcelas }}</span>@endif
                                 @if ($l->recorrente && !$assinatura)<span class="agenda-tag fixo">fixo</span>@endif
                                 @if ($assinatura)<span class="agenda-tag fixo">mensal</span>@endif
                                 <span class="agenda-valor">{{ $l->tipo === 'receita' ? '+' : '−' }}{{ number_format($l->valor, 0, ',', '.') }}</span>
-                            </div>
+                            @if ($assinatura)
+                                </div>
+                            @else
+                                </a>
+                            @endif
                         @endforeach
                     </div>
                 </div>
@@ -154,6 +165,8 @@
             .agenda-valor { margin-left: auto; font-weight: 700; }
             .agenda-chip.rec .agenda-valor { color: #198754; }
             .agenda-chip.des .agenda-valor { color: #dc3545; }
+            a.agenda-chip { text-decoration: none; color: inherit; cursor: pointer; }
+            a.agenda-chip:hover { filter: brightness(.97); box-shadow: 0 0 0 1px var(--bs-primary); }
             .agenda-tag { font-size: .62rem; background: #6c757d; color: #fff; border-radius: 4px; padding: 0 4px; }
             .agenda-tag.fixo { background: #0dcaf0; color: #000; }
             @@media (max-width: 768px) { .agenda-grid { grid-template-columns: repeat(2, 1fr); } .agenda-dia.vazio { display: none; } }
@@ -166,6 +179,47 @@
             <a href="{{ route('lancamentos.create') }}" class="btn btn-primary btn-sm"><i class="fa-solid fa-plus me-1"></i>Novo lançamento</a>
         </div>
         <div class="card-body p-0">
+            @php
+                $refLista = \Carbon\Carbon::create($ano ?? now()->year, $mes ?? now()->month, 1);
+                $antLista = $refLista->copy()->subMonth();
+                $proxLista = $refLista->copy()->addMonth();
+                $baseLista = request()->except(['mes', 'ano', 'page', 'dia', 'destaque']);
+            @endphp
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 py-2 border-bottom">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <a href="{{ route('lancamentos.index', array_merge($baseLista, ['mes' => $antLista->month, 'ano' => $antLista->year, 'visao' => 'lista'])) }}" class="btn btn-outline-secondary btn-sm" title="Mês anterior"><i class="fa-solid fa-chevron-left"></i></a>
+                    <strong class="text-capitalize">{{ $refLista->translatedFormat('F/Y') }}</strong>
+                    <a href="{{ route('lancamentos.index', array_merge($baseLista, ['mes' => $proxLista->month, 'ano' => $proxLista->year, 'visao' => 'lista'])) }}" class="btn btn-outline-secondary btn-sm" title="Próximo mês"><i class="fa-solid fa-chevron-right"></i></a>
+                    <a href="{{ route('lancamentos.index', array_merge($baseLista, ['mes' => now()->month, 'ano' => now()->year, 'visao' => 'lista'])) }}" class="btn btn-outline-secondary btn-sm">Hoje</a>
+                    <a href="{{ route('lancamentos.index', array_merge($baseLista, ['mes' => $refLista->month, 'ano' => $refLista->year, 'visao' => 'agenda'])) }}" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-calendar-days me-1"></i>Calendário</a>
+                    @if (!empty($dia))
+                        <span class="badge bg-primary">
+                            Dia {{ $dia->format('d/m/Y') }}
+                            <a href="{{ route('lancamentos.index', array_merge($baseLista, ['mes' => $refLista->month, 'ano' => $refLista->year, 'visao' => 'lista'])) }}" class="text-white text-decoration-none ms-1" title="Limpar filtro de dia"><i class="fa-solid fa-xmark"></i></a>
+                        </span>
+                    @endif
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="small text-muted">
+                        @if ($lancamentos->total())
+                            Mostrando {{ $lancamentos->firstItem() }}–{{ $lancamentos->lastItem() }} de {{ $lancamentos->total() }} • Página {{ $lancamentos->currentPage() }} de {{ $lancamentos->lastPage() }}
+                        @else
+                            Nenhum lançamento neste filtro
+                        @endif
+                    </span>
+                    <form method="GET" action="{{ route('lancamentos.index') }}" class="d-flex align-items-center gap-2">
+                        @foreach (request()->except(['page', 'por_pagina', 'destaque']) as $nomeCampo => $valorCampo)
+                            @if (is_scalar($valorCampo))<input type="hidden" name="{{ $nomeCampo }}" value="{{ $valorCampo }}">@endif
+                        @endforeach
+                        <label class="small text-muted mb-0">Por página</label>
+                        <select name="por_pagina" class="form-select form-select-sm w-auto" onchange="this.form.submit()">
+                            @foreach ([15, 30, 50, 100] as $pp)
+                                <option value="{{ $pp }}" @selected((int) ($porPagina ?? 30) === $pp)>{{ $pp }}</option>
+                            @endforeach
+                        </select>
+                    </form>
+                </div>
+            </div>
             <div class="table-responsive">
                 <table class="table table-striped table-hover mb-0">
                     <thead>
@@ -179,9 +233,27 @@
                         </tr>
                     </thead>
                     <tbody>
-                        @forelse ($lancamentos as $l)
+                        @php $gruposDia = $lancamentos->getCollection()->groupBy(fn ($item) => $item->data->format('Y-m-d')); @endphp
+                        @forelse ($gruposDia as $chaveDia => $itensDia)
+                            @php
+                                $dataDia = \Carbon\Carbon::createFromFormat('Y-m-d', $chaveDia);
+                                $recDia = (float) $itensDia->where('tipo', 'receita')->sum('valor');
+                                $desDia = (float) $itensDia->where('tipo', 'despesa')->sum('valor');
+                            @endphp
+                            <tr class="table-light">
+                                <td colspan="6" class="py-1">
+                                    <i class="fa-solid fa-calendar-day me-1 text-primary"></i>
+                                    <strong class="text-capitalize">{{ $dataDia->translatedFormat('l, d/m/Y') }}</strong>
+                                    <span class="badge bg-secondary ms-1">{{ $itensDia->count() }} na página</span>
+                                    <span class="float-end small">
+                                        @if ($recDia > 0)<span class="text-success fw-bold">+ R$ {{ number_format($recDia, 2, ',', '.') }}</span>@endif
+                                        @if ($desDia > 0)<span class="text-danger fw-bold ms-2">− R$ {{ number_format($desDia, 2, ',', '.') }}</span>@endif
+                                    </span>
+                                </td>
+                            </tr>
+                            @foreach ($itensDia as $l)
                             @php $assinatura = $l->assinatura_id ? ($assinaturas[$l->assinatura_id] ?? null) : null; @endphp
-                            <tr @if ($assinatura) class="table-warning" @endif>
+                            <tr id="lanc-{{ $l->id }}" @class(['table-warning' => (bool) $assinatura, 'table-success' => (int) request('destaque', 0) === $l->id])>
                                 <td class="text-nowrap">
                                     @if ($assinatura)<span class="badge bg-warning text-dark me-1">mensal</span>@endif
                                     {{ $l->data->translatedFormat('d/m/Y') }}
@@ -254,12 +326,14 @@
                                     @endif
                                 </td>
                             </tr>
+                            @endforeach
                         @empty
                             <tr>
                                 <td colspan="6">
                                     <div class="empty-state">
                                         <i class="fa-solid fa-folder-open"></i>
                                         <p>Nenhum lançamento encontrado.</p>
+                                        <p class="small text-muted">Troque o mês/ano acima, clique em um dia no <a href="{{ route('lancamentos.index', ['visao' => 'agenda']) }}">calendário</a> ou use a busca.</p>
                                     </div>
                                 </td>
                             </tr>
@@ -267,9 +341,15 @@
                     </tbody>
                 </table>
             </div>
-            @if ($lancamentos->hasPages())
-                <div class="card-footer">{{ $lancamentos->links() }}</div>
-            @endif
+            <div class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span class="small text-muted">
+                    Página {{ $lancamentos->currentPage() }} de {{ $lancamentos->lastPage() }}
+                    @if ($lancamentos->total()) • {{ $lancamentos->total() }} lançamento(s) neste filtro @endif
+                </span>
+                @if ($lancamentos->hasPages())
+                    <span>{{ $lancamentos->links() }}</span>
+                @endif
+            </div>
         </div>
     </div>
     @endif
@@ -347,6 +427,14 @@
                     }
                 });
             });
+
+            @if ((int) request('destaque', 0) > 0)
+                // Recém inserido/alterado: rola até a linha destacada.
+                const linhaDestaque = document.getElementById('lanc-{{ (int) request('destaque') }}');
+                if (linhaDestaque) {
+                    linhaDestaque.scrollIntoView({ block: 'center' });
+                }
+            @endif
         </script>
     @endpush
 @endsection

@@ -16,7 +16,28 @@ class LancamentoController extends Controller
 
         $mes = max(1, min(12, (int) $request->input('mes', now()->month)));
         $ano = (int) $request->input('ano', now()->year);
-        $query->noMes($ano, $mes);
+
+        // Filtro por dia (clique no número do dia na agenda): vale para o dia
+        // todo, independente de mes/ano dos selects.
+        $dia = null;
+        if ($request->filled('dia')) {
+            try {
+                $diaCandidata = Carbon::createFromFormat('Y-m-d', $request->dia);
+                if ($diaCandidata && $diaCandidata->format('Y-m-d') === $request->dia) {
+                    $dia = $diaCandidata;
+                }
+            } catch (\Exception $e) {
+                $dia = null;
+            }
+        }
+
+        if ($dia) {
+            $mes = $dia->month;
+            $ano = $dia->year;
+            $query->whereDate('data', $dia->toDateString());
+        } else {
+            $query->noMes($ano, $mes);
+        }
 
         if ($request->filled('tipo')) {
             $query->where('tipo', $request->tipo);
@@ -66,11 +87,14 @@ class LancamentoController extends Controller
 
             return view('lancamentos.index', compact(
                 'lancamentos', 'categorias', 'cartoes', 'assinaturas',
-                'visao', 'porDia', 'totalReceitas', 'totalDespesas', 'mes', 'ano'
+                'visao', 'porDia', 'totalReceitas', 'totalDespesas', 'mes', 'ano', 'dia'
             ));
         }
 
-        $lancamentos = $query->orderByDesc('data')->orderByDesc('id')->paginate(30)->withQueryString();
+        $porPagina = (int) $request->input('por_pagina', 30);
+        $porPagina = in_array($porPagina, [15, 30, 50, 100], true) ? $porPagina : 30;
+
+        $lancamentos = $query->orderByDesc('data')->orderByDesc('id')->paginate($porPagina)->withQueryString();
 
         $colecao = $lancamentos->getCollection();
         $assinaturaIds = $colecao->whereNotNull('assinatura_id')->pluck('assinatura_id')->unique();
@@ -91,7 +115,7 @@ class LancamentoController extends Controller
         $categorias = $user->categorias()->orderBy('tipo')->orderBy('nome')->get();
         $cartoes = $user->cartoes()->orderBy('nome')->get();
 
-        return view('lancamentos.index', compact('lancamentos', 'categorias', 'cartoes', 'assinaturas', 'visao', 'mes', 'ano'));
+        return view('lancamentos.index', compact('lancamentos', 'categorias', 'cartoes', 'assinaturas', 'visao', 'mes', 'ano', 'dia', 'porPagina'));
     }
 
     public function create()
@@ -114,9 +138,11 @@ class LancamentoController extends Controller
         $qtdParcelas = max(1, min(120, $qtdParcelas));
 
         if ($qtdParcelas === 1) {
-            $user->lancamentos()->create($this->campos($data, 1, 1, null));
+            $criado = $user->lancamentos()->create($this->campos($data, 1, 1, null));
 
-            return redirect()->route('lancamentos.index')->with('success', 'Lançamento registrado.');
+            return redirect()->route('lancamentos.index', [
+                'mes' => $criado->data->month, 'ano' => $criado->data->year, 'destaque' => $criado->id,
+            ])->with('success', 'Lançamento registrado.');
         }
 
         $primeiro = $user->lancamentos()->create($this->campos($data, $qtdParcelas, 1, null));
@@ -125,7 +151,9 @@ class LancamentoController extends Controller
             $user->lancamentos()->create($this->campos($data, $qtdParcelas, $i, $primeiro->id));
         }
 
-        return redirect()->route('lancamentos.index')->with('success', "Lançamento criado em {$qtdParcelas} parcelas.");
+        return redirect()->route('lancamentos.index', [
+            'mes' => $primeiro->data->month, 'ano' => $primeiro->data->year, 'destaque' => $primeiro->id,
+        ])->with('success', "Lançamento criado em {$qtdParcelas} parcelas.");
     }
 
     public function edit(Lancamento $lancamento)
@@ -160,8 +188,11 @@ class LancamentoController extends Controller
         }
 
         $total = $lancamento->serieRelacionada()->count();
+        $lancamento->refresh();
 
-        return redirect()->route('lancamentos.index')
+        return redirect()->route('lancamentos.index', [
+            'mes' => $lancamento->data->month, 'ano' => $lancamento->data->year, 'destaque' => $lancamento->id,
+        ])
             ->with('success', $total > 1 && $propagar
                 ? 'Lançamento atualizado em todos os ' . $total . ' meses da conta.'
                 : 'Lançamento atualizado.');

@@ -50,6 +50,19 @@ class LancamentoForm extends Component
         $this->data = $lancamento?->data?->format('Y-m-d') ?? now()->format('Y-m-d');
 
         if (!$lancamento) {
+            // "+ Novo neste dia" da agenda: ?data=YYYY-MM-DD pré-preenche a data.
+            $dataQuery = request()->query('data');
+            if (is_string($dataQuery) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataQuery)) {
+                try {
+                    $dataCandidata = Carbon::createFromFormat('Y-m-d', $dataQuery);
+                    if ($dataCandidata && $dataCandidata->format('Y-m-d') === $dataQuery) {
+                        $this->data = $dataQuery;
+                    }
+                } catch (\Exception $e) {
+                    // Data inválida na URL: mantém hoje.
+                }
+            }
+
             if (request()->query('forma') === 'cartao') {
                 $this->tipo = 'despesa';
                 $this->forma_pagamento = 'cartao';
@@ -86,6 +99,22 @@ class LancamentoForm extends Component
     public function title(): string
     {
         return $this->lancamentoId ? 'Editar lançamento' : 'Novo lançamento';
+    }
+
+    /**
+     * Volta para a lista já no mês do lançamento salvo, com a linha
+     * destacada — sem isso, inserir/alterar um item de outro mês caía no
+     * mês atual e era preciso refiltrar para achá-lo de novo.
+     */
+    private function voltarParaLista(int $lancamentoId)
+    {
+        $data = Carbon::parse($this->data);
+
+        return redirect()->route('lancamentos.index', [
+            'mes' => $data->month,
+            'ano' => $data->year,
+            'destaque' => $lancamentoId,
+        ]);
     }
 
     #[Computed]
@@ -272,14 +301,15 @@ class LancamentoForm extends Component
                 ? "Lançamento atualizado em todos os {$total} meses da conta."
                 : 'Lançamento atualizado.');
 
-            return redirect()->route('lancamentos.index');
+            return $this->voltarParaLista($lancamento->id);
         }
 
         if ($this->repeticao === 'todo_mes' && !$this->lancamentoId) {
             $hoje = Carbon::now()->startOfDay();
+            $primeiroId = null;
             for ($i = 0; $i < $qtd; $i++) {
                 $dataParcela = Carbon::parse($this->data)->addMonths($i);
-                $user->lancamentos()->create([
+                $criadoFixo = $user->lancamentos()->create([
                     'data' => $dataParcela->format('Y-m-d'),
                     'descricao' => $this->descricao,
                     'valor' => $valor,
@@ -297,15 +327,16 @@ class LancamentoForm extends Component
                     'abate_saldo' => $this->abate_saldo,
                     'cartao_debito' => $this->cartao_debito,
                 ]);
+                $primeiroId ??= $criadoFixo->id;
             }
 
             session()->flash('success', "Conta fixa criada para {$qtd} meses.");
 
-            return redirect()->route('lancamentos.index');
+            return $this->voltarParaLista($primeiroId);
         }
 
         if ($qtd === 1) {
-            $user->lancamentos()->create([
+            $primeiro = $user->lancamentos()->create([
                 'data' => $this->data,
                 'descricao' => $this->descricao,
                 'valor' => $valor,
@@ -367,7 +398,7 @@ class LancamentoForm extends Component
 
         session()->flash('success', $qtd > 1 ? "Lançamento criado para {$qtd} meses." : 'Lançamento registrado.');
 
-        return redirect()->route('lancamentos.index');
+        return $this->voltarParaLista($primeiro->id);
     }
 
     public function render()
