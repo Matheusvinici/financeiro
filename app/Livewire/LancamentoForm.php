@@ -2,6 +2,7 @@
 
 namespace App\Livewire;
 
+use App\Models\Cartao;
 use App\Models\Lancamento;
 use App\Models\Subcategoria;
 use Illuminate\Support\Carbon;
@@ -109,6 +110,19 @@ class LancamentoForm extends Component
     private function voltarParaLista(int $lancamentoId)
     {
         $data = Carbon::parse($this->data);
+
+        // Crédito não lista em Lançamentos: volta para a fatura em Cartões.
+        if ($this->tipo === 'despesa' && $this->forma_pagamento === 'cartao' && !$this->cartao_debito && $this->cartao_id) {
+            $cartao = Cartao::find($this->cartao_id);
+            if ($cartao) {
+                [$anoFatura, $mesFatura] = array_map('intval', explode('-', $cartao->faturaChave($data)));
+
+                return redirect()->route('cartoes.index', [
+                    'mes' => $mesFatura,
+                    'ano' => $anoFatura,
+                ]);
+            }
+        }
 
         return redirect()->route('lancamentos.index', [
             'mes' => $data->month,

@@ -32,19 +32,6 @@
                     </select>
                 </div>
                 <div class="col-md-3">
-                    <label class="form-label small">Tipo de conta</label>
-                    <div class="btn-group w-100" role="group" aria-label="Tipo de conta">
-                        <input type="radio" class="btn-check" name="conta" id="conta_todas" value="" @checked(!request('conta')) onchange="this.form.submit()">
-                        <label class="btn btn-outline-secondary btn-sm" for="conta_todas">Todas</label>
-                        <input type="radio" class="btn-check" name="conta" id="conta_fixa" value="fixa" @checked(request('conta') === 'fixa') onchange="this.form.submit()">
-                        <label class="btn btn-outline-primary btn-sm" for="conta_fixa">Fixa</label>
-                        <input type="radio" class="btn-check" name="conta" id="conta_periodo" value="periodo" @checked(request('conta') === 'periodo') onchange="this.form.submit()">
-                        <label class="btn btn-outline-warning btn-sm" for="conta_periodo">Período</label>
-                        <input type="radio" class="btn-check" name="conta" id="conta_variavel" value="variavel" @checked(request('conta') === 'variavel') onchange="this.form.submit()">
-                        <label class="btn btn-outline-info btn-sm" for="conta_variavel">Variáveis</label>
-                    </div>
-                </div>
-                <div class="col-md-2">
                     <label class="form-label small">Categoria</label>
                     <select name="categoria_id" class="form-select">
                         <option value="">Todas</option>
@@ -62,7 +49,7 @@
                         @endforeach
                     </select>
                 </div>
-                <div class="col-md-3">
+                <div class="col-md-5">
                     <label class="form-label small">Buscar conta</label>
                     <input type="search" name="busca" class="form-control form-control-lg" value="{{ request('busca') }}" placeholder="Digite o nome... (conta, categoria, item ou cartão)" autocomplete="off">
                 </div>
@@ -77,6 +64,29 @@
             </div>
         </div>
     </div>
+
+    @php
+        $contaAtual = request('conta', '');
+        $contaAtual = in_array($contaAtual, ['fixa', 'variavel', 'periodo', 'naoabate'], true) ? $contaAtual : '';
+        $baseAbas = request()->except(['page', 'conta']);
+        $abasContas = [
+            '' => ['Todas', 'fa-list', $contagemTipos['todas'] ?? 0],
+            'fixa' => ['Despesas fixas', 'fa-thumbtack', $contagemTipos['fixa'] ?? 0],
+            'variavel' => ['Despesas variáveis', 'fa-chart-line', $contagemTipos['variavel'] ?? 0],
+            'periodo' => ['Parceladas', 'fa-layer-group', $contagemTipos['periodo'] ?? 0],
+            'naoabate' => ['Não abate', 'fa-ban', $contagemTipos['naoabate'] ?? 0],
+        ];
+    @endphp
+    <ul class="nav nav-tabs flex-wrap mb-3" role="tablist" aria-label="Tipo de conta">
+        @foreach ($abasContas as $valorAba => [$rotuloAba, $iconeAba, $totalAba])
+            <li class="nav-item" role="presentation">
+                <a href="{{ route('lancamentos.index', array_merge($baseAbas, $valorAba ? ['conta' => $valorAba] : [])) }}" class="nav-link fw-bold {{ $contaAtual === $valorAba ? 'active' : '' }}" role="tab" aria-selected="{{ $contaAtual === $valorAba ? 'true' : 'false' }}">
+                    <i class="fa-solid {{ $iconeAba }} me-1"></i>{{ $rotuloAba }}
+                    <span class="badge {{ $contaAtual === $valorAba ? 'bg-primary' : 'bg-secondary' }} ms-1">{{ $totalAba }}</span>
+                </a>
+            </li>
+        @endforeach
+    </ul>
 
     @if (($visao ?? 'lista') === 'agenda')
         @php
@@ -312,12 +322,34 @@
                                             @csrf
                                             <button class="btn btn-sm btn-outline-secondary" title="{{ $l->isParcela() ? 'Pausar parcelas futuras' : 'Desativar conta fixa' }}"><i class="fa-solid fa-pause me-1"></i>{{ $l->isParcela() ? 'Pausar' : 'Desativar' }}</button>
                                         </form>
+                                        @php $tipoContaAtual = $l->isParcela() ? 'periodo' : ($l->recorrente ? 'fixa' : 'variavel'); @endphp
+                                        <form method="POST" action="{{ route('lancamentos.alternarTipo', $l) }}" class="d-inline">
+                                            @csrf
+                                            <input type="hidden" name="qtd_parcelas" value="2">
+                                            <select name="tipo_conta" class="form-select form-select-sm d-inline w-auto" title="Mudar esta conta para variável, fixa ou período (parcelada)"
+                                                onchange="var original='{{ $tipoContaAtual }}'; if (this.value === 'periodo') { var qtdP = prompt('Quantas parcelas? (2-120)', '2'); if (!qtdP || isNaN(qtdP)) { this.value = original; return; } this.form.querySelector('input[name=qtd_parcelas]').value = Math.max(2, Math.min(120, parseInt(qtdP, 10) || 2)); } if (!confirm('Mudar esta conta para ' + this.options[this.selectedIndex].text + '?' + (this.value === 'periodo' ? ' As parcelas serão criadas a partir da data atual dela.' : ''))) { this.value = original; return; } this.form.submit();">
+                                                <option value="variavel" @selected($tipoContaAtual === 'variavel')>Variável</option>
+                                                <option value="fixa" @selected($tipoContaAtual === 'fixa')>Fixa</option>
+                                                <option value="periodo" @selected($tipoContaAtual === 'periodo')>Período</option>
+                                            </select>
+                                        </form>
                                         <a href="{{ route('lancamentos.edit', $l) }}" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-pen me-1"></i>Editar</a>
                                         <form method="POST" action="{{ route('lancamentos.destroy', $l) }}" class="d-inline" onsubmit="return confirm('Excluir este lançamento{{ $l->isParcela() ? ' e toda a série de parcelas' : '' }}?')">
                                             @csrf @method('DELETE')
                                             <button class="btn btn-sm btn-outline-danger"><i class="fa-solid fa-trash me-1"></i>Excluir</button>
                                         </form>
                                     @else
+                                        @php $tipoContaAtual = $l->isParcela() ? 'periodo' : ($l->recorrente ? 'fixa' : 'variavel'); @endphp
+                                        <form method="POST" action="{{ route('lancamentos.alternarTipo', $l) }}" class="d-inline">
+                                            @csrf
+                                            <input type="hidden" name="qtd_parcelas" value="2">
+                                            <select name="tipo_conta" class="form-select form-select-sm d-inline w-auto" title="Mudar esta conta para variável, fixa ou período (parcelada)"
+                                                onchange="var original='{{ $tipoContaAtual }}'; if (this.value === 'periodo') { var qtdP = prompt('Quantas parcelas? (2-120)', '2'); if (!qtdP || isNaN(qtdP)) { this.value = original; return; } this.form.querySelector('input[name=qtd_parcelas]').value = Math.max(2, Math.min(120, parseInt(qtdP, 10) || 2)); } if (!confirm('Mudar esta conta para ' + this.options[this.selectedIndex].text + '?' + (this.value === 'periodo' ? ' As parcelas serão criadas a partir da data atual dela.' : ''))) { this.value = original; return; } this.form.submit();">
+                                                <option value="variavel" @selected($tipoContaAtual === 'variavel')>Variável</option>
+                                                <option value="fixa" @selected($tipoContaAtual === 'fixa')>Fixa</option>
+                                                <option value="periodo" @selected($tipoContaAtual === 'periodo')>Período</option>
+                                            </select>
+                                        </form>
                                         <a href="{{ route('lancamentos.edit', $l) }}" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-pen me-1"></i>Editar</a>
                                         <form method="POST" action="{{ route('lancamentos.destroy', $l) }}" class="d-inline" onsubmit="return confirm('Excluir este lançamento{{ $l->isParcela() ? ' e toda a série de parcelas' : '' }}?')">
                                             @csrf @method('DELETE')

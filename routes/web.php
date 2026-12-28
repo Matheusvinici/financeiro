@@ -31,6 +31,7 @@ Route::middleware(['auth'])->group(function () {
     Route::post('/assinaturas/{assinatura}/valor', [AssinaturaController::class, 'alterarValor'])->name('assinaturas.valor');
     Route::post('/lancamentos/{lancamento}/alterar-valor', [LancamentoController::class, 'alterarValor'])->name('lancamentos.alterarValor');
     Route::post('/lancamentos/{lancamento}/pausar', [LancamentoController::class, 'pausar'])->name('lancamentos.pausar');
+    Route::post('/lancamentos/{lancamento}/alternar-tipo', [LancamentoController::class, 'alternarTipo'])->name('lancamentos.alternarTipo');
     Route::post('/cartoes/ajustes', [CartaoController::class, 'storeAjuste'])->name('cartoes.ajustes.store');
     Route::delete('/cartoes/ajustes/{lancamento}', [CartaoController::class, 'destroyAjuste'])->name('cartoes.ajustes.destroy');
 
