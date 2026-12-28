@@ -30,27 +30,42 @@ class CartaoController extends Controller
 
         $semAjuste = fn ($q) => $q->where(fn ($w) => $w->where('ajuste', false)->orWhereNull('ajuste'));
 
-        // Planos por fatura: no cartão o plano só soma depois que a data da
-        // cobrança chega; na dashboard somam no mês. Passada a data, entram
-        // aqui sozinhos (sem precisar lançar nada).
-        $planosPorFatura = $user->lancamentos()
+        // Planos (assinaturas) por fatura: as compras ficam na tabela
+        // consolidada e os planos somam aqui por cima.
+        // - Exibição da fatura: todos os planos da fatura entram, mesmo com a
+        //   data de cobrança ainda futura. Selecionar um mês futuro (ex.:
+        //   jan/2027 em dezembro) mostra a fatura cheia — contas do mês mais
+        //   as assinaturas —, igual à soma dos itens listados na fatura.
+        // - Ajuste manual de fatura: idem — o valor digitado é a fatura
+        //   cheia (compras + ajuste + todos os planos da fatura), então o
+        //   total exibido após ajustar é exatamente o valor informado.
+        $gruposPlanos = $user->lancamentos()
             ->whereNotNull('assinatura_id')
             ->whereNotNull('cartao_id')
             ->where('tipo', 'despesa')
             ->get(['cartao_id', 'fatura_key', 'data', 'valor'])
-            ->groupBy(fn ($l) => $l->cartao_id . '|' . $l->fatura_key)
-            ->map(fn ($g) => round($g->filter(fn ($l) => $l->data->lte($hoje))->sum('valor'), 2));
-        $planoPostado = fn ($cartaoId, $chave) => (float) ($planosPorFatura->get($cartaoId . '|' . $chave) ?? 0);
+            ->groupBy(fn ($l) => $l->cartao_id . '|' . $l->fatura_key);
+        $planosPorFatura = $gruposPlanos->map(fn ($g) => round($g->sum('valor'), 2));
+        $planoNaFatura = fn ($cartaoId, $chave) => (float) ($planosPorFatura->get($cartaoId . '|' . $chave) ?? 0);
 
-        $totais = $cartoes->map(function ($cartao) use ($ano, $mesAtual, $periodo, $semAjuste, $planoPostado) {
+        // Corte do período selecionado para as assinaturas no gasto/à vista:
+        // até o fim do mês (ou do ano) filtrado — não até hoje. Sem isso,
+        // selecionar um mês futuro excluía todas as assinaturas do mês
+        // (datas futuras), enquanto as compras do mesmo mês entravam.
+        $atePeriodo = $periodo === 'mes'
+            ? Carbon::create($ano, $mesAtual, 1)->endOfMonth()
+            : Carbon::create($ano, 1, 1)->endOfYear();
+        $semAssinaturaFuturaNoPeriodo = fn ($q) => $q->where(fn ($w) => $w->whereNull('assinatura_id')->orWhere('data', '<=', $atePeriodo));
+
+        $totais = $cartoes->map(function ($cartao) use ($ano, $mesAtual, $periodo, $semAjuste, $planoNaFatura, $semAssinaturaFuturaNoPeriodo) {
             // Ajuste de fatura é correção, não gasto: fica só na fatura, fora do "gasto no período".
             $gastoPeriodo = (float) $cartao->lancamentos()
-                ->where('tipo', 'despesa')->where('cartao_debito', false)->semAssinaturasFuturas()->tap($semAjuste)->quando($periodo, $ano, $mesAtual)->sum('valor');
+                ->where('tipo', 'despesa')->where('cartao_debito', false)->tap($semAssinaturaFuturaNoPeriodo)->tap($semAjuste)->quando($periodo, $ano, $mesAtual)->sum('valor');
 
             $parcelasPeriodo = (float) $cartao->lancamentos()
                 ->where('tipo', 'despesa')->where('qtd_parcelas', '>', 1)
                 ->where('cartao_debito', false)
-                ->semAssinaturasFuturas()
+                ->tap($semAssinaturaFuturaNoPeriodo)
                 ->tap($semAjuste)
                 ->quando($periodo, $ano, $mesAtual)->sum('valor');
 
@@ -60,7 +75,7 @@ class CartaoController extends Controller
             if ($aberta) {
                 $faturaAtualLabel = Carbon::create($aberta['ano'], $aberta['mes'], 1)->translatedFormat('M/Y');
                 $faturaAtualTotal = (float) $cartao->totalFatura($aberta['mes'], $aberta['ano'])
-                    + $planoPostado($cartao->id, sprintf('%04d-%02d', $aberta['ano'], $aberta['mes']));
+                    + $planoNaFatura($cartao->id, sprintf('%04d-%02d', $aberta['ano'], $aberta['mes']));
             } else {
                 $faturaAtualLabel = null;
                 $faturaAtualTotal = 0;
@@ -69,7 +84,7 @@ class CartaoController extends Controller
             $isCredito = in_array($cartao->tipo, ['credito', 'credito_debito'], true);
             if ($isCredito && $mesAtual !== null) {
                 $faturaMesTotal = (float) $cartao->totalFatura($mesAtual, $ano)
-                    + $planoPostado($cartao->id, sprintf('%04d-%02d', $ano, $mesAtual));
+                    + $planoNaFatura($cartao->id, sprintf('%04d-%02d', $ano, $mesAtual));
                 $faturaMesLabel = Carbon::create($ano, $mesAtual, 1)->translatedFormat('M/Y');
                 $destaque = $faturaMesTotal;
                 $destaqueLabel = 'Fatura de ' . $faturaMesLabel;
@@ -120,7 +135,7 @@ class CartaoController extends Controller
         )->keyBy(fn ($f) => $f->cartao_id . '|' . $f->chave);
 
         $faturasAjuste = collect();
-        $user->cartoes()->where('ativo', true)->get()->each(function ($cartao) use (&$faturasAjuste, $faturasTotais, $hoje, $planoPostado) {
+        $user->cartoes()->where('ativo', true)->get()->each(function ($cartao) use (&$faturasAjuste, $faturasTotais, $hoje, $planoNaFatura) {
             if (!in_array($cartao->tipo, ['credito', 'credito_debito'], true)) {
                 return;
             }
@@ -151,8 +166,9 @@ class CartaoController extends Controller
                         (int) ($cartao->dia_vencimento ?: 1),
                         Carbon::create($ano, $mes, 1)->daysInMonth
                     )),
-                    // Valor exibido = compras + planos já cobrados (data chegada).
-                    'total' => (float) ($total?->total ?? 0) + $planoPostado($cartao->id, $chave),
+                    // Valor exibido = compras + ajuste manual + todos os planos
+                    // da fatura — o mesmo número do destaque da fatura no mês.
+                    'total' => (float) ($total?->total ?? 0) + $planoNaFatura($cartao->id, $chave),
                     'qtd' => (int) ($total?->qtd ?? 0),
                     'pago' => false,
                 ]);
@@ -168,17 +184,23 @@ class CartaoController extends Controller
         $inicio = $hoje->copy()->startOfMonth();
         $fim = $inicio->copy()->addMonths(11)->endOfMonth();
 
-        $parcelasFuturas = $user->lancamentos()
+        // Agrupa pela fatura em que o lançamento entra (faturaChave, igual aos
+        // itens da fatura), não pelo mês da data: compra sem fatura_key caía
+        // no mês da compra, e plano futuro ficava fora da projeção. A janela
+        // de datas é alargada porque a fatura do início recebe compras de
+        // até 2 meses antes (ciclo fechamento/vencimento).
+        $chaveInicio = $inicio->format('Y-m');
+        $chaveFim = $fim->format('Y-m');
+        $parcelasFuturas = $user->lancamentos()->with('cartao')
             ->where('tipo', 'despesa')
             ->whereNotNull('cartao_id')
             ->where('cartao_debito', false)
             ->where(fn ($q) => $q->where('ajuste', false)->orWhereNull('ajuste'))
-            // Plano futuro (data ainda não chegada) não soma na projeção do
-            // cartão; passada a data, entra sozinho.
-            ->where(fn ($q) => $q->whereNull('assinatura_id')->orWhere('data', '<=', $hoje))
-            ->whereBetween('data', [$inicio, $fim])
-            ->selectRaw("cartao_id, COALESCE(fatura_key, DATE_FORMAT(data, '%Y-%m')) as chave, SUM(valor) as total")
-            ->groupBy('cartao_id', 'chave')->get();
+            ->whereBetween('data', [$inicio->copy()->subMonths(3), $fim->copy()->addMonths(2)])
+            ->get()
+            ->filter(fn ($l) => $l->faturaChave() >= $chaveInicio && $l->faturaChave() <= $chaveFim)
+            ->groupBy(fn ($l) => $l->cartao_id . '|' . $l->faturaChave())
+            ->map(fn ($g) => round($g->sum('valor'), 2));
 
         $mesesProjecao = [];
         for ($i = 0; $i < 12; $i++) {
@@ -197,8 +219,14 @@ class CartaoController extends Controller
                 $projecao[$cartao->id][$p['ano'] . '-' . $p['mes']] = 0;
             }
         }
-        foreach ($parcelasFuturas as $p) {
-            $projecao[$p->cartao_id][$p->chave] = (float) $p->total;
+        foreach ($parcelasFuturas as $chaveTotal => $total) {
+            [$cartaoIdProj, $chaveProj] = explode('|', $chaveTotal);
+            [$anoProj, $mesProj] = array_map('intval', explode('-', $chaveProj));
+            // Chave sem zero à esquerda ("2027-1"), igual à montada na inicialização
+            // acima e usada na view — com "2027-01" os meses jan–set nunca casavam.
+            if (isset($projecao[$cartaoIdProj])) {
+                $projecao[$cartaoIdProj][$anoProj . '-' . $mesProj] = (float) $total;
+            }
         }
 
         $mesesDisponiveis = $user->lancamentos()
@@ -317,26 +345,25 @@ class CartaoController extends Controller
             ->where(fn ($q) => $q->where('ajuste', false)->orWhereNull('ajuste'))
             ->get()->filter(fn ($l) => $l->faturaChave() === $faturaKey)->sum('valor'), 2);
 
-        // O valor digitado é a fatura cheia do banco (com os planos já
-        // cobrados); os planos somam sozinhos na dashboard, então o ajuste
-        // guarda só a diferença das compras. Plano com data futura ainda não
-        // foi cobrado: não entra na conta.
+        // O valor digitado é a fatura cheia (compras + todos os planos da
+        // fatura, mesmo com cobrança futura); os planos somam sozinhos na
+        // exibição, então o ajuste guarda só a diferença das compras.
         $planosNaFatura = round((float) $user->lancamentos()
             ->where('cartao_id', $cartao->id)
             ->whereNotNull('assinatura_id')
             ->where('fatura_key', $faturaKey)
-            ->where('data', '<=', Carbon::now())
             ->sum('valor'), 2);
 
         $totalAtual = $comprasTotal;
+        $totalAtualCheio = round($totalAtual + $planosNaFatura, 2);
         $novoValor = round($novoValor, 2);
-        // Desconta os planos que já estão na fatura: o digitado é a fatura
-        // cheia do banco, e os planos somam sozinhos na dashboard.
+        // Desconta todos os planos da fatura: o digitado é a fatura cheia, e
+        // os planos somam sozinhos na exibição (compras + ajuste + planos).
         $diferenca = round($novoValor - $totalAtual - $planosNaFatura, 2);
 
         if (abs($diferenca) < 0.01) {
             return back()->with('success', 'Ajustes antigos removidos: a fatura de ' . Carbon::create($ano, $mes, 1)->translatedFormat('M/Y')
-                . " já estava no valor informado (R$ " . number_format($totalAtual, 2, ',', '.') . ').');
+                . " já estava no valor informado (R$ " . number_format($totalAtualCheio, 2, ',', '.') . ').');
         }
 
         $diaVenc = (int) $cartao->dia_vencimento ?: 1;
@@ -356,7 +383,7 @@ class CartaoController extends Controller
             'abate_saldo' => true,
             'ajuste' => true,
             'fatura_key' => $faturaKey,
-            'observacao' => 'Fatura ajustada de R$ ' . number_format($totalAtual, 2, ',', '.')
+            'observacao' => 'Fatura ajustada de R$ ' . number_format($totalAtualCheio, 2, ',', '.')
                 . ' para R$ ' . number_format($novoValor, 2, ',', '.'),
         ]);
 
