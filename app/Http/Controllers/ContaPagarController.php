@@ -12,7 +12,7 @@ class ContaPagarController extends Controller
         $statusOrdem = ['aberto' => 0, 'parcial' => 1, 'pago' => 2];
 
         $contas = auth()->user()->contasPagar()
-            ->with('categoria')
+            ->with(['categoria', 'pagamentos'])
             ->get()
             ->sortBy(fn (ContaPagar $c) => [$statusOrdem[$c->status] ?? 3, -$c->valor_restante]);
 
@@ -27,12 +27,12 @@ class ContaPagarController extends Controller
 
         auth()->user()->contasPagar()->create([
             'descricao' => $data['descricao'],
-            'valor_total' => $data['valor_total'],
+            'valor_total' => round((float) $data['valor_total'], 2),
             'valor_pago' => 0,
             'status' => 'aberto',
-            'data_vencimento' => $data['data_vencimento'] ?: null,
-            'categoria_id' => $data['categoria_id'] ?: null,
-            'observacao' => $data['observacao'] ?: null,
+            'data_vencimento' => $data['data_vencimento'] ?? null,
+            'categoria_id' => $data['categoria_id'] ?? null,
+            'observacao' => $data['observacao'] ?? null,
         ]);
 
         return back()->with('success', 'Conta a pagar registrada.');
@@ -45,9 +45,9 @@ class ContaPagarController extends Controller
         $data = $this->validar($request);
         $conta->update([
             'descricao' => $data['descricao'],
-            'valor_total' => $data['valor_total'],
-            'data_vencimento' => $data['data_vencimento'] ?: null,
-            'categoria_id' => $data['categoria_id'] ?: null,
+            'valor_total' => round((float) $data['valor_total'], 2),
+            'data_vencimento' => $data['data_vencimento'] ?? null,
+            'categoria_id' => $data['categoria_id'] ?? null,
             'observacao' => $data['observacao'] ?? null,
             'descricao_pagamento' => $data['descricao_pagamento'] ?? null,
             'quem_pagou' => $data['quem_pagou'] ?? null,
@@ -61,13 +61,31 @@ class ContaPagarController extends Controller
     {
         abort_unless($conta->user_id === auth()->id(), 403);
 
-        $valor = (float) $request->input('valor', $conta->valor_restante);
+        $valor = $request->filled('valor')
+            ? $this->converterValor($request->input('valor'))
+            : round((float) $conta->valor_restante, 2);
+
+        if ($valor === null || $valor <= 0) {
+            return back()->with('error', 'Informe um valor de pagamento válido.');
+        }
+
+        $dataPagamento = $request->input('data_pagamento') ?: now()->toDateString();
+        if (!strtotime($dataPagamento)) {
+            $dataPagamento = now()->toDateString();
+        }
 
         $conta->valor_pago = round($conta->valor_pago + $valor, 2);
         $conta->descricao_pagamento = $request->input('descricao_pagamento') ?: null;
         $conta->quem_pagou = $request->input('quem_pagou') ?: null;
         $conta->refreshStatus();
         $conta->save();
+
+        $conta->pagamentos()->create([
+            'valor' => round($valor, 2),
+            'data' => $dataPagamento,
+            'descricao_pagamento' => $conta->descricao_pagamento,
+            'quem_pagou' => $conta->quem_pagou,
+        ]);
 
         return back()->with('success', 'Pagamento registrado na conta.');
     }
@@ -82,6 +100,12 @@ class ContaPagarController extends Controller
 
     private function validar(Request $request): array
     {
+        // Valores digitados em dinheiro pt-BR ("1.234,56" / "R$ 1.234,56")
+        // viram número com ponto antes de validar.
+        if ($request->filled('valor_total')) {
+            $request->merge(['valor_total' => $this->converterValor($request->input('valor_total'))]);
+        }
+
         return $this->validate($request, [
             'descricao' => ['required', 'string', 'max:150'],
             'valor_total' => ['required', 'numeric', 'min:0.01'],
@@ -91,5 +115,26 @@ class ContaPagarController extends Controller
             'descricao_pagamento' => ['nullable', 'string', 'max:150'],
             'quem_pagou' => ['nullable', 'string', 'max:80'],
         ]);
+    }
+
+    private function converterValor($valor): ?float
+    {
+        if ($valor === null || trim((string) $valor) === '') {
+            return null;
+        }
+
+        $s = preg_replace('/[^\d.,\-]/', '', (string) $valor);
+        if ($s === '' || $s === '-') {
+            return null;
+        }
+
+        $negativo = str_starts_with($s, '-');
+        $s = ltrim($s, '-');
+        if (str_contains($s, ',')) {
+            $s = str_replace('.', '', $s);
+            $s = str_replace(',', '.', $s);
+        }
+
+        return round((float) $s, 2) * ($negativo ? -1 : 1);
     }
 }

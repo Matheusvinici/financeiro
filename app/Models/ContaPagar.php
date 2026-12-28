@@ -31,6 +31,12 @@ class ContaPagar extends Model
         return $this->belongsTo(Categoria::class);
     }
 
+    public function pagamentos(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(ContaPagarPagamento::class, 'conta_pagar_id')
+            ->orderByDesc('data')->orderByDesc('id');
+    }
+
     public function getValorRestanteAttribute(): float
     {
         return round($this->valor_total - $this->valor_pago, 2);

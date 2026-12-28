@@ -4,6 +4,18 @@
 @section('page-title', 'Contas a Pagar (compromissos de longo prazo)')
 
 @section('content')
+    @if ($errors->any())
+        <div class="alert alert-danger">
+            <i class="fa-solid fa-circle-exclamation me-1"></i>
+            <strong>Confira os dados:</strong>
+            <ul class="mb-0 mt-1">
+                @foreach ($errors->all() as $erro)
+                    <li>{{ $erro }}</li>
+                @endforeach
+            </ul>
+        </div>
+    @endif
+
     <div class="card shadow-sm mb-4">
         <div class="card-header">
             <h5 class="mb-0"><i class="fa-solid fa-plus me-2"></i>Nova conta a pagar</h5>
@@ -17,7 +29,7 @@
                 </div>
                 <div class="col-md-2">
                     <label class="form-label small">Valor total (R$) *</label>
-                    <input type="number" step="0.01" min="0.01" name="valor_total" class="form-control" required>
+                    <input type="text" inputmode="decimal" data-money name="valor_total" class="form-control" placeholder="0,00" required>
                 </div>
                 <div class="col-md-2">
                     <label class="form-label small">Vencimento (opcional)</label>
@@ -100,6 +112,7 @@
                                         <button class="btn btn-sm btn-success" data-bs-toggle="collapse" data-bs-target="#pagar{{ $conta->id }}" title="Registrar pagamento"><i class="fa-solid fa-money-bill-wave me-1"></i>Pagar</button>
                                     @endif
                                     <button class="btn btn-sm btn-outline-primary" data-bs-toggle="collapse" data-bs-target="#edit{{ $conta->id }}"><i class="fa-solid fa-pen me-1"></i>Editar</button>
+                                    <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#hist{{ $conta->id }}" title="Histórico de pagamentos"><i class="fa-solid fa-clock-rotate-left me-1"></i>Histórico @if ($conta->pagamentos->count())<span class="badge bg-secondary">{{ $conta->pagamentos->count() }}</span>@endif</button>
                                     <form method="POST" action="{{ route('contas-pagar.destroy', $conta) }}" class="d-inline" onsubmit="return confirm('Excluir conta?')">
                                         @csrf @method('DELETE')
                                         <button class="btn btn-sm btn-outline-danger"><i class="fa-solid fa-trash me-1"></i>Excluir</button>
@@ -113,9 +126,13 @@
                                             @csrf
                                             <div class="col-md-2">
                                                 <label class="form-label small">Valor a pagar (R$) *</label>
-                                                <input type="number" step="0.01" min="0.01" name="valor" class="form-control form-control-sm" value="{{ $conta->valor_restante }}" required>
+                                                <input type="text" inputmode="decimal" data-money name="valor" class="form-control form-control-sm" value="{{ number_format((float) $conta->valor_restante, 2, ',', '.') }}" required>
                                             </div>
-                                            <div class="col-md-4">
+                                            <div class="col-md-2">
+                                                <label class="form-label small">Data do pagamento</label>
+                                                <input type="date" name="data_pagamento" class="form-control form-control-sm" value="{{ now()->format('Y-m-d') }}">
+                                            </div>
+                                            <div class="col-md-3">
                                                 <label class="form-label small">Descrição do pagamento</label>
                                                 <input type="text" name="descricao_pagamento" class="form-control form-control-sm" placeholder="Ex.: transferência Pix, depósito, dinheiro">
                                             </div>
@@ -139,10 +156,18 @@
                                                 <input type="text" name="descricao" class="form-control form-control-sm" value="{{ $conta->descricao }}" required>
                                             </div>
                                             <div class="col-md-2">
-                                                <input type="number" step="0.01" name="valor_total" class="form-control form-control-sm" value="{{ $conta->valor_total }}" required>
+                                                <input type="text" inputmode="decimal" data-money name="valor_total" class="form-control form-control-sm" value="{{ number_format((float) $conta->valor_total, 2, ',', '.') }}" required>
                                             </div>
                                             <div class="col-md-2">
                                                 <input type="date" name="data_vencimento" class="form-control form-control-sm" value="{{ $conta->data_vencimento?->format('Y-m-d') }}">
+                                            </div>
+                                            <div class="col-md-2">
+                                                <select name="categoria_id" class="form-select form-select-sm">
+                                                    <option value="">— Categoria —</option>
+                                                    @foreach (auth()->user()->categorias()->where('tipo', 'despesa')->get() as $c)
+                                                        <option value="{{ $c->id }}" @selected($conta->categoria_id == $c->id)>{{ $c->nome }}</option>
+                                                    @endforeach
+                                                </select>
                                             </div>
                                             <div class="col-md-3">
                                                 <input type="text" name="observacao" class="form-control form-control-sm" value="{{ $conta->observacao }}" placeholder="Obs.">
@@ -160,6 +185,41 @@
                                     </div>
                                 </td>
                             </tr>
+                            <tr>
+                                <td colspan="8" class="p-0">
+                                    <div class="collapse" id="hist{{ $conta->id }}">
+                                        <div class="p-3 bg-body-tertiary">
+                                            <h6 class="mb-2"><i class="fa-solid fa-clock-rotate-left me-1"></i>Histórico de pagamentos — {{ $conta->descricao }}</h6>
+                                            @if ($conta->pagamentos->isNotEmpty())
+                                                <div class="table-responsive">
+                                                    <table class="table table-sm mb-0">
+                                                        <thead>
+                                                            <tr>
+                                                                <th>Data</th>
+                                                                <th>Descrição do pagamento</th>
+                                                                <th>Quem pagou</th>
+                                                                <th class="text-end">Valor</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            @foreach ($conta->pagamentos as $pagamento)
+                                                                <tr>
+                                                                    <td class="text-nowrap">{{ $pagamento->data?->translatedFormat('d/m/Y') ?? '—' }}</td>
+                                                                    <td>{{ $pagamento->descricao_pagamento ?? '—' }}</td>
+                                                                    <td>{{ $pagamento->quem_pagou ?? '—' }}</td>
+                                                                    <td class="text-end fw-bold text-success">R$ {{ number_format((float) $pagamento->valor, 2, ',', '.') }}</td>
+                                                                </tr>
+                                                            @endforeach
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            @else
+                                                <div class="text-muted small">Nenhum pagamento registrado ainda.</div>
+                                            @endif
+                                        </div>
+                                    </div>
+                                </td>
+                            </tr>
                         @empty
                             <tr><td colspan="8" class="text-center text-muted py-5">Nenhuma conta cadastrada.</td></tr>
                         @endforelse
@@ -169,3 +229,16 @@
         </div>
     </div>
 @endsection
+
+@push('scripts')
+    <script>
+        // Máscara de dinheiro pt-BR nos campos [data-money] (ex.: 26.000,00).
+        document.querySelectorAll('[data-money]').forEach(function (el) {
+            el.addEventListener('input', function () {
+                const digits = el.value.replace(/\D/g, '').slice(0, 12);
+                const num = parseInt(digits || '0', 10);
+                el.value = (num / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+            });
+        });
+    </script>
+@endpush
